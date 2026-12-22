@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LawSearch>
+  <target>eflaw</target>
+  <totalCnt>0</totalCnt>
+  <resultCode>SYNTHETIC_ERROR</resultCode>
+  <resultMsg>테스트 전용 오류 문자열
+https://www.law.go.kr/DRF/lawSearch.do?OC=unit%2Boc%2Fprivate</resultMsg>
+</LawSearch>

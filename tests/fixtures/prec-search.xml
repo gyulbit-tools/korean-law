@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PrecSearch>
+  <target>prec</target>
+  <키워드>담보권</키워드>
+  <section>EvtNm</section>
+  <totalCnt>1</totalCnt>
+  <page>1</page>
+  <prec id="1">
+    <판례일련번호>228541</판례일련번호>
+    <사건명>담보권 관련 시험 사건</사건명>
+    <사건번호>2024다12345</사건번호>
+    <선고일자>20250406</선고일자>
+    <법원명>대법원</법원명>
+    <판례상세링크>/DRF/lawService.do?OC=unit%2Boc%2Fprivate&amp;target=prec&amp;ID=228541</판례상세링크>
+  </prec>
+</PrecSearch>

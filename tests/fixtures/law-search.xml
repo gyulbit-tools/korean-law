@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LawSearch>
+  <target>eflaw</target>
+  <키워드>자동차관리법</키워드>
+  <section>lawNm</section>
+  <totalCnt>2</totalCnt>
+  <page>1</page>
+  <numOfRows>20</numOfRows>
+  <resultCode>00</resultCode>
+  <resultMsg>success</resultMsg>
+  <law id="1">
+    <법령일련번호>100001</법령일련번호>
+    <현행연혁코드>현행</현행연혁코드>
+    <법령명한글><![CDATA[자동차관리법 시행령]]></법령명한글>
+    <법령ID>005013</법령ID>
+    <공포일자>20250406</공포일자>
+    <소관부처명>국토교통부</소관부처명>
+    <법령구분명>대통령령</법령구분명>
+    <시행일자>20251007</시행일자>
+  </law>
+  <law id="2">
+    <법령일련번호>100002</법령일련번호>
+    <현행연혁코드>현행</현행연혁코드>
+    <법령명한글><![CDATA[자동차관리법]]></법령명한글>
+    <법령ID>001747</법령ID>
+    <공포일자>20250406</공포일자>
+    <소관부처명>국토교통부</소관부처명>
+    <법령구분명>법률</법령구분명>
+    <시행일자>20251007</시행일자>
+    <법령상세링크>/DRF/lawService.do?OC=unit%2Boc%2Fprivate&amp;target=eflaw&amp;MST=100002&amp;type=HTML</법령상세링크>
+  </law>
+</LawSearch>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Expc>
+  <target>expc</target>
+  <키워드>임차</키워드>
+  <section>lawNm</section>
+  <totalCnt>1</totalCnt>
+  <page>1</page>
+  <expc id="1">
+    <법령해석례일련번호>330471</법령해석례일련번호>
+    <안건명>임차 관련 시험 안건</안건명>
+    <안건번호>24-1234</안건번호>
+    <회신기관명>법제처</회신기관명>
+    <회신일자>20250406</회신일자>
+    <법령해석례상세링크>/DRF/lawService.do?OC=unit%2Boc%2Fprivate&amp;target=expc&amp;ID=330471</법령해석례상세링크>
+  </expc>
+</Expc>

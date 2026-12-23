@@ -6,6 +6,14 @@ Even when AI plausibly quotes a current provision, you still need to check wheth
 
 A read-only Python 3.11+ client for the Ministry of Government Legislation's [Korean Law Information Center Open API](https://open.law.go.kr/LSO/openApi/guideList.do). It retrieves official source material and provides no legal advice.
 
+## Why I built it
+
+In a lookup as of Nov 19, 2026, the official law MCP called the Aug 4 edition of the Enforcement Decree of the Housing Act, which had already taken effect, "not yet in force." That answer looked wrong, so I built this CLI to check. For Article 27 as of Nov 19, 2026, it returns the Sep 8 edition and its official link.
+
+The official law MCP now gets this case right: on Dec 23, 2026, asked about Article 27 as of Nov 19, 2026, it returned the Sep 8 edition.
+
+If the history list and the edition body disagree on the promulgation date or number, Korean Law CLI returns an error with the edition link instead of the article and exits with code `1`. Article and TOC results include the selected edition's official link and the dates and links of the previous edition and the first edition after the reference date (`related_editions`).
+
 ## One day, different editions
 
 Example law: Enforcement Decree of the Housing Act (주택법 시행령, law ID `004949`). These JSON field excerpts come from live API lookups run on 2026-12-22. Moving the reference date by one day selected a different edition.

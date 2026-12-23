@@ -8,9 +8,9 @@ A read-only Python 3.11+ client for the Ministry of Government Legislation's [Ko
 
 ## Why I built it
 
-In a lookup as of Nov 19, 2026, the official law MCP called the Aug 4 edition of the Enforcement Decree of the Housing Act, which had already taken effect, "not yet in force." That answer looked wrong, so I built this CLI to check. For Article 27 as of Nov 19, 2026, it returns the Sep 8 edition and its official link.
+The official law MCP's answers looked wrong, so I built this CLI. In one lookup as of Nov 19, 2026, it called the Aug 4 edition of the Enforcement Decree of the Housing Act, which had already taken effect, "not yet in force." For Article 27 as of the same date, this CLI returns the Sep 8 edition and its official link.
 
-The official law MCP now gets this case right: on Dec 23, 2026, asked about Article 27 as of Nov 19, 2026, it returned the Sep 8 edition.
+On Dec 23, 2026, the official law MCP also returned the Sep 8 edition for Article 27 as of that date.
 
 If the history list and the edition body disagree on the promulgation date or number, Korean Law CLI returns an error with the edition link instead of the article and exits with code `1`. Article and TOC results include the selected edition's official link and the dates and links of the previous edition and the first edition after the reference date (`related_editions`).
 

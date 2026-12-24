@@ -161,6 +161,10 @@ def check_promulgation_numbers(node):
         raise LawError("DRF 응답의 중복 공포번호가 충돌합니다.")
 
 
+def field_values_conflict(node, field, normalize=str):
+    return len({normalize(source_text(element)) for element in node.findall(field)}) > 1
+
+
 def list_page(root, target):
     check_unique_fields(root, ("target", "page", "totalCnt"))
     if root.tag != LIST_ROOTS[target] or value(root, "target").lower() != target:
@@ -371,20 +375,35 @@ def nearby_versions(history, selected, reference_date):
     return next_date, repeal_date, related
 
 
-def supplement_fields(appendices):
-    provisions = [
-        {"promulgation_date": value(unit, "부칙공포일자"), "promulgation_number": value(unit, "부칙공포번호"),
-         "text": "\n".join("".join(item.itertext()) for item in unit.findall("부칙내용"))}
-        for unit in appendices
-    ]
+def supplement_fields(appendices, *, warnings=None):
+    provisions = []
+    conflicts = []
+    fields = (("promulgation_date", "부칙공포일자", str),
+              ("promulgation_number", "부칙공포번호", normalize_promulgation_number))
+    for index, unit in enumerate(appendices, start=1):
+        provision = {}
+        for key, field, normalize in fields:
+            if field_values_conflict(unit, field, normalize):
+                provision[key] = ""
+                conflicts.append(f"부칙 {index}번째 단위 {field} 충돌로 미확인")
+            else:
+                provision[key] = value(unit, field)
+        provision["text"] = "\n".join("".join(item.itertext()) for item in unit.findall("부칙내용"))
+        provisions.append(provision)
+    if warnings is not None:
+        warnings.extend(conflicts)
+    complete = bool(provisions) and not conflicts and all(item["text"].strip() for item in provisions)
     return {
         "supplementary_provisions": provisions,
-        "supplementary_status": "present" if provisions and all(item["text"].strip() for item in provisions) else "unconfirmed",
+        "supplementary_status": "present" if complete else "unconfirmed",
     }
 
 
 def search_row(node, target):
     if target == "eflaw":
+        for field in ("법령구분명", "소관부처명"):
+            if field_values_conflict(node, field):
+                raise LawError(f"DRF 목록의 중복 필드 값이 충돌합니다 ({field}).")
         name = value(node, "법령명한글")
         law_id = value(node, "법령ID")
         if not source_value(node, "법령명한글") or not re.fullmatch(r"[0-9]+", law_id):
@@ -819,7 +838,10 @@ def check_paragraph_headings(article):
         seen = set()
         for child in parent:
             if child.tag in NESTED_TEXT:
-                label = source_value(child, NESTED_TEXT[child.tag][0])
+                field = NESTED_TEXT[child.tag][0]
+                if child.tag in {"호", "목"} and field_values_conflict(child, field):
+                    raise EditionConflict(f"DRF 응답의 중복 필드 값이 충돌합니다 ({field}).")
+                label = source_value(child, field)
                 if child.tag == "항":
                     label = paragraph_number(label) or label
                 else:
@@ -905,7 +927,8 @@ def statute_result(client, reference, article, paragraph, reference_date=None):
         "revision_kind": version["revision_kind"], "source_url": version["source_url"],
         "reference_date": day, "selected_effective_date": version["effective_date"],
         "next_effective_date": next_date, "history_status": version["history_status"],
-        "related_editions": [public_history_row(row) for row in related], **supplement_fields(appendices),
+        "related_editions": [public_history_row(row) for row in related],
+        **supplement_fields(appendices, warnings=comparisons),
     }
     if not value(info, "공포번호") or not version["promulgation_number"]:
         source["promulgation_number_unconfirmed"] = True
@@ -1129,7 +1152,8 @@ def make_parser():
     for command, label in (("search", "현행 법령명"), ("prec", "판례명"), ("interp", "법령해석례명")):
         sub = commands.add_parser(command, help=f"{label} 검색")
         if command == "search":
-            sub.epilog = "판별 정보가 없는 결과는 현행판 링크로 표시합니다. 현행 검색에서 다른 연혁 상태가 확인되면 코드 1입니다."
+            sub.epilog = ("판별 정보가 없는 결과는 현행판 링크로 표시합니다. 현행 검색에서 다른 연혁 상태가 확인되거나 "
+                          "법령 구분 또는 소관 부처가 한 행 안에서 충돌하면 코드 1입니다.")
         else:
             sub.epilog = "한 행의 인용 필드에 서로 다른 값이 반복되면 필드명을 표시하고 코드 1로 종료합니다."
             if command == "interp":
@@ -1140,8 +1164,10 @@ def make_parser():
     article = commands.add_parser(
         "article", help="기준일 조문 원문과 출처",
         epilog=("전체 응답에서 요청한 조·항의 원문이 빠지거나 불완전하면 같은 판의 조문을 다시 조회하고 "
-                "이미 확인한 단위·문구·시행 및 개정 정보를 대조합니다. 판·조·항 정보가 충돌하거나 요청 원문을 확인할 수 없으면 "
-                "코드 1과 함께 이유와 판 링크를 표시합니다. 조문의 applicability는 실제 효력과 적용 여부 미확인입니다."),
+                "이미 확인한 단위·문구·시행 및 개정 정보를 대조합니다. 판·조·항·호·목 정보가 충돌하거나 요청 원문을 확인할 수 없으면 "
+                "코드 1과 함께 이유와 판 링크를 표시합니다. 연혁 목록의 한 행 안에서 법령 구분 또는 소관 부처가 충돌해도 코드 1입니다. "
+                "부칙의 공포일·번호가 충돌하면 해당 값은 미확인으로 알립니다. "
+                "조문의 applicability는 실제 효력과 적용 여부 미확인입니다."),
     )
     article.add_argument("reference", metavar="법령명_또는_ID")
     article.add_argument("article", metavar="조")
@@ -1150,7 +1176,9 @@ def make_parser():
     article.add_argument("--date", type=parse_reference_date, help="기준일 (YYYY-MM-DD, 각 입력값을 검사, 생략 시 한국 기준 오늘)")
     law = commands.add_parser(
         "law", help="기준일 법령의 조 목록과 출처",
-        epilog=("전체 응답의 조문으로 목차를 만듭니다. 판·조·항 정보 충돌이나 확인 가능한 조문 결손은 코드 1입니다. "
+        epilog=("전체 응답의 조문으로 목차를 만듭니다. 판·조·항·호·목 정보 충돌이나 확인 가능한 조문 결손은 코드 1입니다. "
+                "연혁 목록의 한 행 안에서 법령 구분 또는 소관 부처가 충돌해도 코드 1입니다. "
+                "부칙의 공포일·번호가 충돌하면 해당 값은 미확인으로 알립니다. "
                 "응답에서 통째로 빠진 조문단위는 별도 조문 목록 없이 확인하기 어렵습니다. "
                 "인접 시행일의 판 링크는 일련번호가 같은 단계 시행본도 포함합니다. 조문별 applicability는 실제 효력과 적용 여부 미확인입니다."),
     )
@@ -1161,6 +1189,7 @@ def make_parser():
     history = commands.add_parser(
         "history", help="법령 시행일 연혁",
         epilog=("제한 경계와 시행일이 같은 판까지 공포일을 검사합니다. 제명을 입력하면 같은 범위의 ID 연혁과 판을 대조합니다. "
+                "법령 구분 또는 소관 부처가 한 행 안에서 충돌하면 코드 1입니다. "
                 "법령 ID의 연혁 0건은 코드 0, 정확히 일치하는 제명이 없으면 코드 1입니다."),
     )
     history.add_argument("reference", metavar="법령명_또는_ID")

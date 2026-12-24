@@ -2374,6 +2374,133 @@ class CitationFieldTests(CliTestCase):
         self.assertEqual(self.success("interp", "시험", "--json"), normal)
 
 
+class RemainingFirstValueTests(CliTestCase):
+    def list_fixture(self):
+        root = ET.parse(FIXTURES / "law-search.xml").getroot()
+        root.remove(root.find("law"))
+        root.find("totalCnt").text = "1"
+        row = root.find("law")
+        row.find("법령일련번호").text = "101"
+        ET.SubElement(row, "공포번호").text = "00001"
+        return root
+
+    def detail_fixture(self):
+        return ET.parse(FIXTURES / "law-detail.xml").getroot()
+
+    def mock_roots(self, *roots):
+        self.transport.open.side_effect = [
+            io.BytesIO(ET.tostring(root, encoding="utf-8")) for root in roots
+        ]
+
+    def detail_with_supplements(self):
+        root = self.detail_fixture()
+        first = root.find("부칙/부칙단위")
+        ET.SubElement(first, "부칙공포일자").text = "20240130"
+        ET.SubElement(first, "부칙공포번호").text = "00007"
+        ET.SubElement(first, "부칙내용").text = "첫 부칙의 두 번째 원문 조각"
+        root.find("부칙").append(ET.fromstring(
+            "<부칙단위><부칙공포일자>20240229</부칙공포일자><부칙공포번호>01002</부칙공포번호>"
+            "<부칙내용>별개의 부칙 원문</부칙내용></부칙단위>"
+        ))
+        return root
+
+    def test_conflicting_list_metadata_withholds_results(self):
+        for field, alternate in (("법령구분명", "대통령령"), ("소관부처명", "다른 기관")):
+            root = self.list_fixture()
+            ET.SubElement(root.find("law"), field).text = alternate
+            for command in ("search", "history"):
+                with self.subTest(field=field, command=command):
+                    self.mock_roots(root)
+                    error = self.failure(1, command, "1747", "--json")
+                    self.assertIn(field, error)
+                    self.assertIn("충돌", error)
+
+    def test_conflicting_supplement_metadata_warns_and_preserves_text(self):
+        for field, key, alternate, retained_key, retained in (
+            ("부칙공포일자", "promulgation_date", "2024-01-30", "promulgation_number", "00007"),
+            ("부칙공포번호", "promulgation_number", "", "promulgation_date", "20240130"),
+        ):
+            root = self.detail_with_supplements()
+            ET.SubElement(root.find("부칙/부칙단위"), field).text = alternate
+            for args in (("article", "1747", "2"), ("law", "1747", "--toc")):
+                with self.subTest(field=field, args=args):
+                    history = self.list_fixture()
+                    self.mock_roots(history, root, history, root)
+                    result = json.loads(self.success(*args, "--json"))
+                    self.assertEqual(result["supplementary_status"], "unconfirmed")
+                    first, second = result["supplementary_provisions"]
+                    self.assertEqual(first[key], "")
+                    self.assertEqual(first[retained_key], retained)
+                    self.assertEqual(first["text"], "별도 부칙 예시\n첫 부칙의 두 번째 원문 조각")
+                    self.assertEqual(second, {"promulgation_date": "20240229", "promulgation_number": "01002",
+                                              "text": "별개의 부칙 원문"})
+                    self.assertIn("lsiSeq=101", result["source_url"])
+                    summary = f"부칙 1번째 단위 {field} 충돌"
+                    self.assertIn(summary, result["warnings"][0])
+                    human = self.success(*args)
+                    self.assertIn(summary, human)
+                    self.assertIn("별개의 부칙 원문", human)
+                    self.assertNotIn("20240130" if key == "promulgation_date" else "00007", human)
+
+    def test_conflicting_nested_numbers_withhold_structure(self):
+        for path, field, alternate in (
+            ("항/호", "호번호", "2."),
+            ("항/호/목", "목번호", "나."),
+        ):
+            root = self.detail_fixture()
+            unit = root.findall("조문/조문단위")[-1]
+            ET.SubElement(unit.find(path), field).text = alternate
+            for args in (("article", "1747", "제2조의2", "제1항"), ("law", "1747", "--toc")):
+                with self.subTest(field=field, args=args):
+                    self.transport.open.reset_mock()
+                    self.mock_roots(self.list_fixture(), root)
+                    error = self.failure(1, *args, "--json")
+                    self.assertIn(field, error)
+                    self.assertIn("충돌", error)
+                    self.assertIn("lsiSeq=101", error)
+                    self.assertEqual(self.transport.open.call_count, 2)
+
+            with self.subTest(field=field, mode="JO"):
+                initial = self.detail_fixture()
+                initial.findall("조문/조문단위")[-1].find("항/호/목/목내용").text = ""
+                self.transport.open.reset_mock()
+                self.mock_roots(self.list_fixture(), initial, root)
+                error = self.failure(1, "article", "1747", "제2조의2", "--json")
+                self.assertIn(field, error)
+                self.assertIn("충돌", error)
+                self.check_request(2, "lawService", "eflaw", MST="101", efYd="20251007", chrClsCd="010201", JO="000202")
+
+    def test_equal_list_metadata_preserves_exact_output(self):
+        normal = self.list_fixture()
+        repeated = self.list_fixture()
+        row = repeated.find("law")
+        for field in ("법령구분명", "소관부처명"):
+            ET.SubElement(row, field).text = f" \t{row.findtext(field)}\n"
+        for command in ("search", "history"):
+            for flags in ((), ("--json",)):
+                with self.subTest(command=command, flags=flags):
+                    self.mock_roots(normal, repeated)
+                    expected = self.success(command, "1747", *flags).encode("utf-8")
+                    self.assertEqual(self.success(command, "1747", *flags).encode("utf-8"), expected)
+
+    def test_equal_detail_fields_preserve_exact_output(self):
+        normal = self.detail_with_supplements()
+        repeated = self.detail_with_supplements()
+        appendix = repeated.find("부칙/부칙단위")
+        ET.SubElement(appendix, "부칙공포일자").text = " 20240130 "
+        ET.SubElement(appendix, "부칙공포번호").text = " 7 "
+        unit = repeated.findall("조문/조문단위")[-1]
+        ET.SubElement(unit.find("항/호"), "호번호").text = " 1. "
+        ET.SubElement(unit.find("항/호/목"), "목번호").text = " 가. "
+        for args in (("article", "1747", "제2조의2"), ("law", "1747", "--toc")):
+            for flags in ((), ("--json",)):
+                with self.subTest(args=args, flags=flags):
+                    history = self.list_fixture()
+                    self.mock_roots(history, normal, history, repeated)
+                    expected = self.success(*args, *flags).encode("utf-8")
+                    self.assertEqual(self.success(*args, *flags).encode("utf-8"), expected)
+
+
 class DocumentationAndApplicabilityTests(unittest.TestCase):
     def test_example_exit_and_encoding(self):
         import subprocess

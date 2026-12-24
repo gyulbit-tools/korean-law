@@ -21,7 +21,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FAKE_OC = "unit+oc/private"
 
 
-class CliTests(unittest.TestCase):
+class CliTestCase(unittest.TestCase):
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory(prefix="korean-law-test-appdata-"))
         self.appdata = Path(temporary)
@@ -83,6 +83,8 @@ class CliTests(unittest.TestCase):
             responses.append(io.BytesIO(retry))
         self.transport.open.side_effect = responses
 
+
+class CliTests(CliTestCase):
     def test_search_returns_metadata_and_honors_limit(self):
         self.mock_bodies("law-search.xml")
         rows = json.loads(self.success("search", "자동차관리법", "--limit", "1", "--json"))
@@ -2283,6 +2285,93 @@ class CliTests(unittest.TestCase):
                 self.mock_current_details(body)
                 self.failure(1, "law", "1747", "--toc", "--json")
                 self.assertFalse(law_kr.only_article_heading("제2조의2(가지 조문) 본문 " + marker))
+
+
+class CitationFieldTests(CliTestCase):
+    CASES = (
+        ("prec", "prec", "판례상세링크", "선고일",
+         {"판례일련번호": "228542", "사건명": "다른 시험 사건", "사건번호": "2024다54321",
+          "선고일자": "20250407", "법원명": "서울고등법원"},
+         "https://www.law.go.kr/LSW/precInfoP.do?precSeq=228541"),
+        ("interp", "expc", "법령해석례상세링크", "회신일",
+         {"법령해석례일련번호": "330472", "안건명": "다른 시험 안건", "안건번호": "24-4321",
+          "회신일자": "20250407", "회신기관명": "국토교통부"},
+         "https://www.law.go.kr/%EB%B2%95%EB%A0%B9%ED%95%B4%EC%84%9D%EB%A1%80/(24-1234)"),
+    )
+
+    def mock_citation_rows(self, root, count=1):
+        payload = ET.tostring(root, encoding="utf-8")
+        self.transport.open.side_effect = [io.BytesIO(payload) for _ in range(count)]
+
+    def test_conflicting_fields_withhold_results_in_both_formats(self):
+        for command, target, _, _, alternatives, _ in self.CASES:
+            for field, different in alternatives.items():
+                root = ET.parse(FIXTURES / f"{command}-search.xml").getroot()
+                ET.SubElement(root.find(target), field).text = different
+                self.mock_citation_rows(root, count=2)
+                for flags in ((), ("--json",)):
+                    with self.subTest(command=command, field=field, flags=flags):
+                        error = self.failure(1, command, "시험", *flags)
+                        self.assertIn("충돌", error)
+                        self.assertIn(field, error)
+
+    def test_blank_and_nonblank_fields_conflict_in_either_order(self):
+        for command, target, _, _, fields, _ in self.CASES:
+            number = next(field for field in fields if field in ("사건번호", "안건번호"))
+            for blank_first in (False, True):
+                with self.subTest(command=command, blank_first=blank_first):
+                    root = ET.parse(FIXTURES / f"{command}-search.xml").getroot()
+                    row = root.find(target)
+                    first = row.find(number)
+                    second = ET.SubElement(row, number)
+                    first.text, second.text = (" \t ", first.text) if blank_first else (first.text, " \t ")
+                    self.mock_citation_rows(root)
+                    error = self.failure(1, command, "시험", "--json")
+                    self.assertIn("충돌", error)
+                    self.assertIn(number, error)
+
+    def test_conflict_diagnostic_omits_values_even_when_redaction_would_make_them_equal(self):
+        root = ET.parse(FIXTURES / "interp-search.xml").getroot()
+        row = root.find("expc")
+        row.find("안건번호").text = FAKE_OC
+        encoded = quote(quote(FAKE_OC, safe=""), safe="")
+        ET.SubElement(row, "안건번호").text = encoded
+        self.mock_citation_rows(root)
+        error = self.failure(1, "interp", "시험", "--json")
+        self.assertIn("충돌", error)
+        self.assertIn("안건번호", error)
+        self.assert_no_oc(error)
+        self.assertNotIn(encoded, error)
+
+    def test_equal_fields_and_unused_detail_links_preserve_exact_output(self):
+        for command, target, detail_link, date_label, fields, url in self.CASES:
+            root = ET.parse(FIXTURES / f"{command}-search.xml").getroot()
+            row = root.find(target)
+            serial, name, number, date_value, authority = (row.findtext(field) for field in fields)
+            text = f"{name} | {number} | {authority}\n{date_label} {date_value}\n출처 국가법령정보센터 {url}\n"
+            result = {"id": serial, "name": name, "number": number, "date": date_value,
+                      "authority": authority, "source_url": url}
+            for repeated in (False, True):
+                with self.subTest(command=command, repeated=repeated):
+                    if repeated:
+                        for field in fields:
+                            ET.SubElement(row, field).text = f" \t{row.findtext(field)}\n"
+                        ET.SubElement(row, detail_link).text = "/different-unused-detail"
+                    self.mock_citation_rows(root, count=2)
+                    self.assertEqual(self.success(command, "시험").encode("utf-8"), text.encode("utf-8"))
+                    self.assertEqual(self.success(command, "시험", "--json").encode("utf-8"),
+                                     (json.dumps([result], ensure_ascii=True, indent=2) + "\n").encode("utf-8"))
+
+    def test_equal_blank_dockets_preserve_unconfirmed_link(self):
+        root = ET.parse(FIXTURES / "interp-search.xml").getroot()
+        row = root.find("expc")
+        row.find("안건번호").text = ""
+        self.mock_citation_rows(root)
+        normal = self.success("interp", "시험", "--json")
+        self.assertIsNone(json.loads(normal)[0]["source_url"])
+        ET.SubElement(row, "안건번호").text = " \t "
+        self.mock_citation_rows(root)
+        self.assertEqual(self.success("interp", "시험", "--json"), normal)
 
 
 class DocumentationAndApplicabilityTests(unittest.TestCase):

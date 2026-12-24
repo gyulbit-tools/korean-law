@@ -129,8 +129,8 @@ def source_value(node, key):
     return "" if child is None else source_text(child)
 
 
-def source_fragments(node, key):
-    return (text for child in node.findall(key) if (text := source_text(child)))
+def source_fragments(node, key, *, keep_empty=False):
+    return (text for child in node.findall(key) if (text := source_text(child)) or keep_empty)
 
 
 def calendar_date(text):
@@ -273,7 +273,7 @@ class DrfClient:
             yield entries
             page += 1
 
-    def history(self, law_id, limit=None, named_editions=()):
+    def history(self, law_id, limit=None, named_editions=(), requested_name=""):
         rows = []
         for entries in self.law_pages(LID=law_id, sort="efdes"):
             for node in entries:
@@ -291,7 +291,7 @@ class DrfClient:
         for row in rows:
             if row["effective_date"] >= cutoff:
                 check_history_promulgation(row)
-        check_named_editions(named_editions, rows, cutoff)
+        check_named_editions(named_editions, rows, cutoff, requested_name)
         return rows[:limit]
 
     def statute(self, version, article=None):
@@ -476,7 +476,8 @@ def history_row(node):
     mst = value(node, "법령일련번호")
     if "source_url_scope" in row:
         raise LawError("DRF 연혁의 시행일 또는 일련번호가 올바르지 않습니다.")
-    return {**row, "mst": mst, "_name_key": name_key(source_value(node, "법령명한글")),
+    name = source_value(node, "법령명한글")
+    return {**row, "mst": mst, "_name": unicodedata.normalize("NFC", name.strip()), "_name_key": name_key(name),
             "promulgation_number": value(node, "공포번호"),
             "revision_kind": value(node, "제개정구분명"), "history_status": value(node, "현행연혁코드")}
 
@@ -489,7 +490,7 @@ def check_history_promulgation(row):
 
 
 def public_history_row(row):
-    return {key: value for key, value in row.items() if key != "_name_key"}
+    return {key: value for key, value in row.items() if key not in ("_name", "_name_key")}
 
 
 def historical_names(client, reference):
@@ -563,15 +564,17 @@ def edition_key(row):
     return row["effective_date"], row["mst"]
 
 
-def check_named_editions(named_editions, history, cutoff):
+def check_named_editions(named_editions, history, cutoff, requested_name):
     if not named_editions:
         return
-    lookup = named_editions[0]["_name_key"]
+    lookup = unicodedata.normalize("NFC", requested_name.strip())
     by_title = {edition_key(row): row for row in named_editions if row["effective_date"] >= cutoff}
     by_id = {edition_key(row): row for row in history if row["effective_date"] >= cutoff}
     # ID history can also include earlier titles after a rename.
+    # A title search may index different spacing separately.
     unmatched = (by_title.keys() - by_id.keys()) | {
-        key for key in by_id.keys() - by_title.keys() if by_id[key]["_name_key"] == lookup
+        key for key in by_id.keys() - by_title.keys()
+        if by_id[key]["_name"] == lookup
     }
     if unmatched:
         links = [(by_title.get(key) or by_id[key])["source_url"] for key in sorted(unmatched, reverse=True)]
@@ -604,6 +607,20 @@ def only_article_heading(body):
                 tail = rest[index + 1:].strip()
                 return not AMENDMENT_NOTE.sub("", tail).strip()
     return False
+
+
+def has_article_revision_marker(fragments):
+    fragments = tuple(fragment.strip() for fragment in fragments)
+    if fragments and REVISION_MARKER.match(fragments[0]):
+        return True
+
+    parts = [fragment for fragment in fragments if fragment]
+    if parts and only_article_heading(parts[0]):
+        parts = parts[1:]
+    body = "\n".join(parts)
+    marker = REVISION_MARKER.match(body)
+    # A split revision consists of the marker and any date or location notes.
+    return bool(marker and re.fullmatch(r"(?:\s*(?:<[^<>]*>|\[[^\[\]]*\]))*\s*", body[marker.end():]))
 
 
 def incomplete_article(node):
@@ -678,7 +695,7 @@ def document_issue(articles, version, article, paragraph):
         if paragraph is not None:
             matches = paragraph_matches(node, paragraph)
             if (not matches and not any(child.tag in NESTED_TEXT for child in node)
-                    and REVISION_MARKER.match(source_value(node, "조문내용"))):
+                    and has_article_revision_marker(source_fragments(node, "조문내용", keep_empty=True))):
                 return None
             if len(matches) != 1:
                 return f"요청한 항(제{paragraph}항)을 하나로 확인할 수 없습니다."
@@ -915,7 +932,7 @@ def statute_result(client, reference, article, paragraph, reference_date=None):
     day = reference_date or korea_today().isoformat()
     reference_day = day.replace("-", "")
     law_id, named_editions = historical_reference(client, reference)
-    history = client.history(law_id, named_editions=named_editions)
+    history = client.history(law_id, named_editions=named_editions, requested_name=reference)
     version = select_version(history, reference_day)
     next_date, repeal_date, related = nearby_versions(history, version, reference_day)
     (info, articles, appendices, comparisons), article_only, issue = read_edition(client, version, article, paragraph)
@@ -953,9 +970,11 @@ def statute_result(client, reference, article, paragraph, reference_date=None):
         rows = []
         for number, node in articles:
             row = article_metadata(number, node, reference_day, node.findall("항"))
-            body = raw_value(node, "조문내용")
-            if row.get("article_revision_kind") in ("삭제", "이동") or REVISION_MARKER.match(body.lstrip()):
-                row["article_revision_text"] = body
+            fragments = ["".join(field.itertext()) for field in node.findall("조문내용")]
+            evidence = fragments if len(fragments) == 1 else source_fragments(node, "조문내용", keep_empty=True)
+            if row.get("article_revision_kind") in ("삭제", "이동") or has_article_revision_marker(evidence):
+                row["article_revision_text"] = (fragments[0] if len(fragments) == 1
+                                                else "\n".join(part for part in fragments if part.strip()))
             rows.append(row)
         coverage = "목차는 응답에 포함된 조문 기준이며, 조문단위 누락 여부는 응답만으로 확인할 수 없습니다."
         return {**source, "articles": rows, "warnings": [effect_warning(source, rows, [*comparisons, coverage])]}
@@ -1221,7 +1240,7 @@ def run(args):
         result = [search_row(node, target) for node in client.search(target, reference, args.limit)]
     elif args.command == "history":
         law_id, named_editions = historical_reference(client, reference)
-        rows = client.history(law_id, args.limit, named_editions=named_editions)
+        rows = client.history(law_id, args.limit, named_editions=named_editions, requested_name=reference)
         result = [public_history_row(row) for row in rows]
     else:
         result = statute_result(client, reference, article, paragraph, args.date)

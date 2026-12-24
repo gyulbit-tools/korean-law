@@ -408,23 +408,29 @@ def search_row(node, target):
         }
 
     if target == "prec":
-        row = {
-            "id": value(node, "판례일련번호"),
-            "name": value(node, "사건명"),
-            "number": value(node, "사건번호"),
-            "date": value(node, "선고일자"),
-            "authority": value(node, "법원명"),
+        fields = {
+            "id": "판례일련번호",
+            "name": "사건명",
+            "number": "사건번호",
+            "date": "선고일자",
+            "authority": "법원명",
         }
     else:
-        row = {
-            "id": value(node, "법령해석례일련번호"),
-            "name": value(node, "안건명"),
-            "number": value(node, "안건번호"),
-            "date": value(node, "회신일자"),
-            "authority": value(node, "회신기관명"),
+        fields = {
+            "id": "법령해석례일련번호",
+            "name": "안건명",
+            "number": "안건번호",
+            "date": "회신일자",
+            "authority": "회신기관명",
         }
         source_kind = "법령해석례"
 
+    for field in fields.values():
+        values = {source_text(element) for element in node.findall(field)}
+        if len(values) > 1:
+            raise LawError(f"DRF 응답의 중복 필드 값이 충돌합니다 ({field}).")
+
+    row = {key: value(node, field) for key, field in fields.items()}
     if not row["name"]:
         raise LawError("DRF 목록의 자료명이 비어 있습니다.")
     if target == "prec":
@@ -1124,8 +1130,10 @@ def make_parser():
         sub = commands.add_parser(command, help=f"{label} 검색")
         if command == "search":
             sub.epilog = "판별 정보가 없는 결과는 현행판 링크로 표시합니다. 현행 검색에서 다른 연혁 상태가 확인되면 코드 1입니다."
-        elif command == "interp":
-            sub.epilog = "안건번호로 공개 주소를 확인할 수 없으면 해석례 일련번호를 표시합니다."
+        else:
+            sub.epilog = "한 행의 인용 필드에 서로 다른 값이 반복되면 필드명을 표시하고 코드 1로 종료합니다."
+            if command == "interp":
+                sub.epilog += " 안건번호로 공개 주소를 확인할 수 없으면 해석례 일련번호를 표시합니다."
         sub.add_argument("query", metavar="검색어")
         sub.add_argument("--limit", type=int, default=20, help="결과 수 (1–100, 기본 20)")
         sub.add_argument("--json", action="store_true", help="JSON으로 출력")
